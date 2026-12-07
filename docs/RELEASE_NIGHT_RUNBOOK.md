@@ -86,7 +86,7 @@ Break the database readiness check or inject a runtime startup failure in `app/b
 2. **Take Worker 2 down for maintenance:**
    ```bash
    # On VM 1 (Master): safely drain workloads from Worker 2
-   kubectl drain k8s-worker-2 --ignore-daemonsets --delete-emptydir-data --force
+   kubectl drain k8s-worker-2 --ignore-daemonsets --delete-emptydir-data --force --disable-eviction
 
    # Then power off VM 3 (or stop kubelet on VM 3: sudo systemctl stop kubelet)
    ```

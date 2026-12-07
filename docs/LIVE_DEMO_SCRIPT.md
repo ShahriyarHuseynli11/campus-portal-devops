@@ -53,7 +53,7 @@ A structured timeline to hit **every single rubric requirement + all 3 bonuses**
 
 ### Minute 12:00 – 14:30 | Worker 2 Maintenance & Zero Data Loss Proof
 - Add a course live in the Portal browser UI (e.g. `DEFENCE101`).
-- Drain Worker 2 (`kubectl drain k8s-worker-2 --ignore-daemonsets --delete-emptydir-data --force`) and explain:
+- Drain Worker 2 (`kubectl drain k8s-worker-2 --ignore-daemonsets --delete-emptydir-data --force --disable-eviction`) and explain:
   - Why Grafana stays UP (pinned on VM 1 Master).
   - Why frontend still serves static UI on Worker 1, while backend/DB remain `Pending` (taint protects Worker 1!).
   - Why no data can be lost (NFS storage lives on VM 1).

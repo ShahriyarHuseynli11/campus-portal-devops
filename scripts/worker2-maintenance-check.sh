@@ -21,7 +21,7 @@ if [ "$PHASE" = "pre" ]; then
   echo ""
   echo ""
   echo "Now take Worker 2 down for maintenance:"
-  echo "  1) kubectl drain k8s-worker-2 --ignore-daemonsets --delete-emptydir-data --force"
+  echo "  1) kubectl drain k8s-worker-2 --ignore-daemonsets --delete-emptydir-data --force --disable-eviction"
   echo "  2) Shut down VM 3 (or run 'sudo systemctl stop kubelet' on k8s-worker-2)"
   echo "  3) Observe Grafana (still UP on VM 1!) showing k8s-worker-2 NotReady & alerts firing."
   echo "  4) Notice Frontend on Worker 1 still responds to /healthz, while API/DB stay Pending (cannot schedule on tainted Worker 1)."
