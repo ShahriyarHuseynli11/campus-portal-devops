@@ -229,7 +229,7 @@ verify:smoke-test:
 rollback:kubernetes:
   stage: rollback
   when: manual
-  allow_failure: false
+  allow_failure: true
   script:
     - echo "=== Executing Emergency Rollback to Last Known Working Revision ==="
     - kubectl -n backend rollout undo deployment/backend
