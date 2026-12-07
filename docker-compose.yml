@@ -1,0 +1,63 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: campus-postgres
+    environment:
+      POSTGRES_DB: campus_portal
+      POSTGRES_USER: campus_user
+      POSTGRES_PASSWORD: campus_password_2026
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U campus_user -d campus_portal"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - backend-net
+
+  backend:
+    build:
+      context: ./app/backend
+      args:
+        APP_VERSION: v1.0.0
+    container_name: campus-backend
+    environment:
+      DATABASE_URL: postgresql+psycopg2://campus_user:campus_password_2026@postgres:5432/campus_portal
+      APP_VERSION: v1.0.0
+      APP_ENV: local-compose
+      POD_NAME: backend-local-1
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - backend-net
+      - frontend-net
+
+  frontend:
+    build:
+      context: ./app/frontend
+      args:
+        APP_VERSION: v1.0.0
+    container_name: campus-frontend
+    environment:
+      BACKEND_UPSTREAM: http://backend:8000
+      APP_VERSION: v1.0.0
+      POD_NAME: frontend-local-1
+    ports:
+      - "8080:8080"
+    depends_on:
+      - backend
+    networks:
+      - frontend-net
+
+volumes:
+  postgres_data:
+
+networks:
+  frontend-net:
+    driver: bridge
+  backend-net:
+    driver: bridge
+    internal: true

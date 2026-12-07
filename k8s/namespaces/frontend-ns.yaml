@@ -1,0 +1,36 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: frontend
+  labels:
+    tier: frontend
+    app.kubernetes.io/part-of: campus-portal
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: frontend-quota
+  namespace: frontend
+spec:
+  hard:
+    pods: "6"
+    requests.cpu: "500m"
+    requests.memory: "512Mi"
+    limits.cpu: "1200m"
+    limits.memory: "1Gi"
+    services: "4"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: frontend-limits
+  namespace: frontend
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: "50m"
+        memory: "64Mi"
+      default:
+        cpu: "200m"
+        memory: "128Mi"

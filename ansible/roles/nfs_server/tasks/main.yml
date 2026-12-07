@@ -1,0 +1,48 @@
+---
+- name: Install NFS kernel server on Master node (VM 1)
+  ansible.builtin.apt:
+    name: nfs-kernel-server
+    state: present
+    update_cache: true
+
+- name: Create base NFS export directory
+  ansible.builtin.file:
+    path: "{{ nfs_base_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Create persistent storage export subdirectories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop: "{{ nfs_exports }}"
+
+- name: Configure /etc/exports for Kubernetes persistent volumes
+  ansible.builtin.template:
+    src: exports.j2
+    dest: /etc/exports
+    mode: "0644"
+  register: nfs_exports_file
+
+- name: Enable and start nfs-kernel-server
+  ansible.builtin.systemd:
+    name: nfs-kernel-server
+    enabled: true
+    state: started
+
+- name: Reload NFS exports if updated
+  ansible.builtin.command: exportfs -ra
+  when: nfs_exports_file.changed
+  changed_when: true
+
+- name: Verify active NFS exports
+  ansible.builtin.command: exportfs -v
+  register: nfs_verify
+  changed_when: false
+
+- name: Display configured NFS exports
+  ansible.builtin.debug:
+    var: nfs_verify.stdout_lines

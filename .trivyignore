@@ -1,0 +1,3 @@
+# Trivy ignore file — intentionally empty.
+# CRITICAL vulnerabilities must be resolved at the image/dependency layer.
+# Only add temporary CVE IDs here with documented justification and expiry date.

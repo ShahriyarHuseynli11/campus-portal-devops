@@ -1,0 +1,51 @@
+---
+- name: Wait until all 3 cluster nodes are registered and Ready
+  ansible.builtin.shell: |
+    kubectl get nodes --no-headers | awk '$2 == "Ready" {count++} END {print count+0}'
+  register: ready_node_count
+  until: ready_node_count.stdout | int >= (groups['k8s_cluster'] | length)
+  retries: 36
+  delay: 10
+  changed_when: false
+
+- name: Label Worker 1 ({{ frontend_node_name }}) for frontend workloads
+  ansible.builtin.command: >
+    kubectl label node {{ frontend_node_name }}
+    {{ frontend_label }}
+    node-role.kubernetes.io/frontend=true
+    --overwrite
+  changed_when: true
+
+- name: Apply taint {{ frontend_taint }} on Worker 1 ({{ frontend_node_name }})
+  ansible.builtin.command: >
+    kubectl taint nodes {{ frontend_node_name }}
+    {{ frontend_taint }}
+    --overwrite
+  changed_when: true
+
+- name: Label Worker 2 ({{ backend_node_name }}) for backend and database workloads
+  ansible.builtin.command: >
+    kubectl label node {{ backend_node_name }}
+    {{ backend_label }}
+    node-role.kubernetes.io/backend=true
+    --overwrite
+  changed_when: true
+
+- name: Wait for metrics-server deployment to become available
+  ansible.builtin.command: >
+    kubectl -n kube-system rollout status deployment/metrics-server --timeout=120s
+  changed_when: false
+  failed_when: false
+
+- name: Capture final node status, labels and taints
+  ansible.builtin.shell: |
+    echo "=== NODES ==="
+    kubectl get nodes -o wide --show-labels
+    echo "=== TAINTS ==="
+    kubectl get nodes -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints
+  register: cluster_summary
+  changed_when: false
+
+- name: Display cluster verification summary
+  ansible.builtin.debug:
+    var: cluster_summary.stdout_lines

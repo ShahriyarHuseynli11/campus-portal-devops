@@ -1,0 +1,241 @@
+# Student Campus Portal — End-to-End GitLab CI/CD Pipeline
+# Stages: test -> build -> security (Trivy) -> deploy -> verify -> rollback (manual)
+# Designed for self-hosted GitLab Shell Runner provisioned via ansible/playbooks/setup-gitlab-runner.yml
+
+stages:
+  - test
+  - build
+  - security
+  - deploy
+  - verify
+  - rollback
+
+variables:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  TRIVY_SEVERITY: "CRITICAL"
+  TRIVY_EXIT_CODE: "1"
+  PORTAL_URL: "http://127.0.0.1:30080"
+
+workflow:
+  rules:
+    - if: '$CI_COMMIT_TAG'
+    - if: '$CI_COMMIT_BRANCH'
+
+# -----------------------------------------------------------------------------
+# STAGE 1: TEST & STATIC VALIDATION
+# -----------------------------------------------------------------------------
+test:backend:
+  stage: test
+  script:
+    - echo "=== Running FastAPI Backend Unit & Integration Tests ==="
+    - cd app/backend
+    - rm -rf .venv
+    - python3 -m venv .venv
+    - . .venv/bin/activate
+    - pip install --quiet -r requirements.txt
+    - pytest -v --junitxml=junit-backend.xml
+  artifacts:
+    when: always
+    reports:
+      junit: app/backend/junit-backend.xml
+    expire_in: 7 days
+
+test:frontend:
+  stage: test
+  script:
+    - echo "=== Validating Frontend Assets & Nginx Reverse-Proxy Template ==="
+    - test -f app/frontend/src/index.html
+    - test -f app/frontend/src/app.js
+    - test -f app/frontend/src/styles.css
+    - grep -q "proxy_pass" app/frontend/nginx.conf.template
+    - grep -q "/healthz" app/frontend/nginx.conf.template
+    - grep -q "/frontend-info" app/frontend/nginx.conf.template
+    - echo "Frontend static checks passed."
+
+validate:manifests:
+  stage: test
+  script:
+    - echo "=== Validating Kubernetes, Monitoring & Ansible YAML/JSON ==="
+    - |
+      python3 - <<'EOF'
+      import json, pathlib, sys
+      try:
+          import yaml
+      except ImportError:
+          print("PyYAML not installed on runner; skipping YAML parse check")
+          sys.exit(0)
+
+      yaml_dirs = ["k8s", "monitoring", "ansible"]
+      count = 0
+      for d in yaml_dirs:
+          for p in pathlib.Path(d).rglob("*.y*ml"):
+              with p.open("r", encoding="utf-8") as fh:
+                  list(yaml.safe_load_all(fh))
+              count += 1
+      dash = pathlib.Path("monitoring/grafana/dashboards/campus-portal-dashboard.json")
+      json.loads(dash.read_text(encoding="utf-8"))
+      print(f"Validated {count} YAML files and Grafana dashboard JSON successfully.")
+      EOF
+
+# -----------------------------------------------------------------------------
+# STAGE 2: CONTAINER BUILD & PUSH TO GITLAB CONTAINER REGISTRY
+# -----------------------------------------------------------------------------
+.docker_login: &docker_login
+  - echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
+
+build:backend:
+  stage: build
+  needs: ["test:backend"]
+  before_script:
+    - *docker_login
+  script:
+    - export IMAGE_TAG="${CI_COMMIT_TAG:-$CI_COMMIT_SHORT_SHA}"
+    - export APP_VERSION="${CI_COMMIT_TAG:-$CI_COMMIT_SHORT_SHA}"
+    - echo "Building backend image ${CI_REGISTRY_IMAGE}/backend:${IMAGE_TAG}"
+    - docker build --build-arg APP_VERSION="${APP_VERSION}" -t "${CI_REGISTRY_IMAGE}/backend:${IMAGE_TAG}" -t "${CI_REGISTRY_IMAGE}/backend:latest" app/backend
+    - docker push "${CI_REGISTRY_IMAGE}/backend:${IMAGE_TAG}"
+    - docker push "${CI_REGISTRY_IMAGE}/backend:latest"
+
+build:frontend:
+  stage: build
+  needs: ["test:frontend"]
+  before_script:
+    - *docker_login
+  script:
+    - export IMAGE_TAG="${CI_COMMIT_TAG:-$CI_COMMIT_SHORT_SHA}"
+    - export APP_VERSION="${CI_COMMIT_TAG:-$CI_COMMIT_SHORT_SHA}"
+    - echo "Building frontend image ${CI_REGISTRY_IMAGE}/frontend:${IMAGE_TAG}"
+    - docker build --build-arg APP_VERSION="${APP_VERSION}" -t "${CI_REGISTRY_IMAGE}/frontend:${IMAGE_TAG}" -t "${CI_REGISTRY_IMAGE}/frontend:latest" app/frontend
+    - docker push "${CI_REGISTRY_IMAGE}/frontend:${IMAGE_TAG}"
+    - docker push "${CI_REGISTRY_IMAGE}/frontend:latest"
+
+# -----------------------------------------------------------------------------
+# STAGE 3: SECURITY VULNERABILITY SCANNING (BONUS 1 — TRIVY)
+# Fails the pipeline if any CRITICAL vulnerability is detected in either image.
+# -----------------------------------------------------------------------------
+scan:backend:
+  stage: security
+  needs: ["build:backend"]
+  script:
+    - export IMAGE_TAG="${CI_COMMIT_TAG:-$CI_COMMIT_SHORT_SHA}"
+    - echo "Scanning ${CI_REGISTRY_IMAGE}/backend:${IMAGE_TAG} with Trivy (fail on ${TRIVY_SEVERITY})"
+    - trivy image --ignorefile .trivyignore --severity "${TRIVY_SEVERITY}" --format json --output trivy-report-backend.json "${CI_REGISTRY_IMAGE}/backend:${IMAGE_TAG}" || true
+    - trivy image --ignorefile .trivyignore --severity "${TRIVY_SEVERITY}" --exit-code "${TRIVY_EXIT_CODE}" --format table "${CI_REGISTRY_IMAGE}/backend:${IMAGE_TAG}"
+  artifacts:
+    when: always
+    paths:
+      - trivy-report-backend.json
+    expire_in: 14 days
+
+scan:frontend:
+  stage: security
+  needs: ["build:frontend"]
+  script:
+    - export IMAGE_TAG="${CI_COMMIT_TAG:-$CI_COMMIT_SHORT_SHA}"
+    - echo "Scanning ${CI_REGISTRY_IMAGE}/frontend:${IMAGE_TAG} with Trivy (fail on ${TRIVY_SEVERITY})"
+    - trivy image --ignorefile .trivyignore --severity "${TRIVY_SEVERITY}" --format json --output trivy-report-frontend.json "${CI_REGISTRY_IMAGE}/frontend:${IMAGE_TAG}" || true
+    - trivy image --ignorefile .trivyignore --severity "${TRIVY_SEVERITY}" --exit-code "${TRIVY_EXIT_CODE}" --format table "${CI_REGISTRY_IMAGE}/frontend:${IMAGE_TAG}"
+  artifacts:
+    when: always
+    paths:
+      - trivy-report-frontend.json
+    expire_in: 14 days
+
+# -----------------------------------------------------------------------------
+# STAGE 4: CONTINUOUS DEPLOYMENT TO 3-NODE KUBERNETES CLUSTER
+# -----------------------------------------------------------------------------
+deploy:kubernetes:
+  stage: deploy
+  needs: ["scan:backend", "scan:frontend", "validate:manifests"]
+  rules:
+    - if: '$CI_COMMIT_TAG'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  script:
+    - export IMAGE_TAG="${CI_COMMIT_TAG:-$CI_COMMIT_SHORT_SHA}"
+    - export APP_VERSION="${CI_COMMIT_TAG:-$CI_COMMIT_SHORT_SHA}"
+    - |
+      if [ -n "${KUBE_CONFIG:-}" ]; then
+        mkdir -p ~/.kube
+        echo "$KUBE_CONFIG" > ~/.kube/config
+        chmod 600 ~/.kube/config
+      fi
+    - echo "=== 1. Applying Namespaces & Resource Quotas ==="
+    - kubectl apply -f k8s/namespaces/
+    - |
+      echo "=== 2. Syncing GitLab Container Registry Pull Secrets ==="
+      REG_USER="${DEPLOY_TOKEN_USER:-$CI_REGISTRY_USER}"
+      REG_PASS="${DEPLOY_TOKEN_PASSWORD:-$CI_REGISTRY_PASSWORD}"
+      for ns in frontend backend; do
+        kubectl -n "$ns" create secret docker-registry gitlab-registry-secret \
+          --docker-server="$CI_REGISTRY" \
+          --docker-username="$REG_USER" \
+          --docker-password="$REG_PASS" \
+          --dry-run=client -o yaml | kubectl apply -f -
+      done
+    - echo "=== 3. Applying PostgreSQL (NFS PV/PVC + StatefulSet + NetworkPolicy) ==="
+    - |
+      if [ -n "${NFS_SERVER_IP:-}" ]; then
+        sed "s|server: .*|server: ${NFS_SERVER_IP}|g" k8s/database/pv-nfs.yaml | kubectl apply -f -
+      else
+        kubectl apply -f k8s/database/pv-nfs.yaml
+      fi
+    - kubectl apply -f k8s/database/secret.yaml -f k8s/database/pvc.yaml -f k8s/database/service.yaml -f k8s/database/networkpolicy.yaml -f k8s/database/statefulset.yaml
+    - kubectl -n database rollout status statefulset/postgres --timeout=120s
+    - echo "=== 4. Applying Backend, HPA & Frontend Manifests (atomic image substitution) ==="
+    - |
+      kubectl apply -f k8s/backend/secret.yaml -f k8s/backend/service.yaml -f k8s/backend/pdb.yaml -f k8s/backend/hpa.yaml -f k8s/backend/networkpolicy.yaml
+      kubectl apply -f k8s/frontend/service.yaml -f k8s/frontend/pdb.yaml -f k8s/frontend/networkpolicy.yaml
+      kubectl apply -f k8s/backend/configmap.yaml -f k8s/frontend/configmap.yaml
+      kubectl -n backend patch configmap backend-config --type merge \
+        -p "{\"data\":{\"APP_VERSION\":\"${APP_VERSION}\",\"RELEASE_BANNER\":\"Student Campus Portal — Active Release ${APP_VERSION}\"}}"
+      kubectl -n frontend patch configmap frontend-config --type merge \
+        -p "{\"data\":{\"APP_VERSION\":\"${APP_VERSION}\"}}"
+      sed -E "s|image: registry\.gitlab\.com/.*/backend:.*|image: ${CI_REGISTRY_IMAGE}/backend:${IMAGE_TAG}|g" k8s/backend/deployment.yaml | kubectl apply -f -
+      sed -E "s|image: registry\.gitlab\.com/.*/frontend:.*|image: ${CI_REGISTRY_IMAGE}/frontend:${IMAGE_TAG}|g" k8s/frontend/deployment.yaml | kubectl apply -f -
+    - echo "=== 5. Applying Monitoring Stack (Prometheus + Grafana + Alerts) ==="
+    - kubectl apply -f monitoring/prometheus/ -f monitoring/node-exporter/ -f monitoring/kube-state-metrics/ -f monitoring/grafana/
+    - echo "=== 6. Waiting for Zero-Downtime Rolling Updates ==="
+    - kubectl -n backend rollout status deployment/backend --timeout=120s
+    - kubectl -n frontend rollout status deployment/frontend --timeout=120s
+    - kubectl get pods -A -o wide | grep -E "NAMESPACE|frontend|backend|database|monitoring"
+
+# -----------------------------------------------------------------------------
+# STAGE 5: POST-DEPLOYMENT LIVE SMOKE TESTS
+# -----------------------------------------------------------------------------
+verify:smoke-test:
+  stage: verify
+  needs: ["deploy:kubernetes"]
+  rules:
+    - if: '$CI_COMMIT_TAG'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  script:
+    - echo "=== Running Live Smoke Tests Against ${PORTAL_URL} ==="
+    - curl -fsS "${PORTAL_URL}/healthz"
+    - curl -fsS "${PORTAL_URL}/frontend-info"
+    - echo ""
+    - curl -fsS "${PORTAL_URL}/api/health"
+    - echo ""
+    - curl -fsS "${PORTAL_URL}/api/ready"
+    - echo ""
+    - curl -fsS "${PORTAL_URL}/api/info"
+    - echo ""
+    - curl -fsS "${PORTAL_URL}/api/courses" | head -c 300
+    - echo ""
+    - echo "All live post-deployment smoke tests passed!"
+
+# -----------------------------------------------------------------------------
+# STAGE 6: EMERGENCY MANUAL ROLLBACK JOB (RELEASE NIGHT RECOVERY)
+# -----------------------------------------------------------------------------
+rollback:kubernetes:
+  stage: rollback
+  when: manual
+  allow_failure: false
+  script:
+    - echo "=== Executing Emergency Rollback to Last Known Working Revision ==="
+    - kubectl -n backend rollout undo deployment/backend
+    - kubectl -n frontend rollout undo deployment/frontend
+    - kubectl -n backend rollout status deployment/backend --timeout=120s
+    - kubectl -n frontend rollout status deployment/frontend --timeout=120s
+    - curl -fsS "${PORTAL_URL}/api/ready"
+    - echo ""
+    - echo "Rollback completed and portal verified healthy."

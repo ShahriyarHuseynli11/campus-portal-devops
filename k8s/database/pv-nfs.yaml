@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: postgres-nfs-pv
+  labels:
+    app: postgres
+    storage: nfs
+spec:
+  capacity:
+    storage: 5Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: manual-nfs
+  nfs:
+    # VM 1 (Kubernetes Master + NFS Server) IP address.
+    # Update to match your VM 1 IP (or run scripts/deploy-all.sh with NFS_SERVER_IP).
+    server: 192.168.31.10
+    path: /srv/nfs/kubedata/postgres

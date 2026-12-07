@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-nfs-pvc
+  namespace: database
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: manual-nfs
+  volumeName: postgres-nfs-pv
+  resources:
+    requests:
+      storage: 5Gi

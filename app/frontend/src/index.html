@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Student Campus Portal — University IT</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <div class="brand-icon">🎓</div>
+        <div>
+          <h1>Student Campus Portal</h1>
+          <p id="release-banner" class="subtitle">Loading release metadata...</p>
+        </div>
+      </div>
+      <div class="topbar-badges">
+        <span class="badge badge-version" id="badge-version">v1.0.0</span>
+        <span class="badge badge-status" id="badge-db">DB: Checking...</span>
+        <button id="btn-live-poll" class="btn btn-outline" type="button">
+          Live Watch: OFF
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="stats-grid" aria-label="Portal Statistics">
+      <div class="stat-card">
+        <span class="stat-label">Total Courses</span>
+        <strong class="stat-value" id="stat-courses">—</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Total Enrollments</span>
+        <strong class="stat-value" id="stat-enrollments">—</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Persisted Portal Visits</span>
+        <strong class="stat-value" id="stat-visits">—</strong>
+      </div>
+      <div class="stat-card stat-pods">
+        <span class="stat-label">Served By Pods</span>
+        <div class="pod-meta">
+          <div><span class="pod-tag fe">FE</span> <code id="fe-pod">—</code></div>
+          <div><span class="pod-tag be">BE</span> <code id="be-pod">—</code></div>
+        </div>
+      </div>
+    </section>
+
+    <div id="alert-box" class="alert hidden" role="alert"></div>
+
+    <section class="layout-grid">
+      <div class="panel">
+        <div class="panel-header">
+          <h2>Course Catalogue</h2>
+          <div class="filter-bar">
+            <input
+              type="search"
+              id="search-input"
+              placeholder="Search code, title, instructor..."
+              aria-label="Search courses"
+            />
+            <button id="btn-refresh" class="btn btn-secondary" type="button">
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <div id="courses-list" class="courses-grid">
+          <p class="muted">Loading courses from PostgreSQL...</p>
+        </div>
+      </div>
+
+      <aside class="panel form-panel">
+        <div class="panel-header">
+          <h2>Add New Course</h2>
+        </div>
+        <form id="course-form" class="course-form">
+          <div class="field">
+            <label for="code">Course Code</label>
+            <input id="code" name="code" required placeholder="e.g. CS450" maxlength="20" />
+          </div>
+          <div class="field">
+            <label for="title">Course Title</label>
+            <input id="title" name="title" required placeholder="e.g. Kubernetes in Production" maxlength="150" />
+          </div>
+          <div class="field">
+            <label for="instructor">Instructor</label>
+            <input id="instructor" name="instructor" required placeholder="e.g. Dr. Rashad Aliyev" maxlength="100" />
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="department">Department</label>
+              <input id="department" name="department" value="Computer Science" maxlength="80" />
+            </div>
+            <div class="field">
+              <label for="credits">Credits</label>
+              <input id="credits" name="credits" type="number" min="1" max="10" value="3" />
+            </div>
+            <div class="field">
+              <label for="capacity">Capacity</label>
+              <input id="capacity" name="capacity" type="number" min="1" max="500" value="40" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="description">Description</label>
+            <textarea id="description" name="description" rows="3" placeholder="Brief course overview..."></textarea>
+          </div>
+          <button type="submit" class="btn btn-primary full-width">
+            + Publish Course
+          </button>
+        </form>
+      </aside>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>University IT Department — 3-Node Kubernetes Delivery Platform</span>
+      <span>Frontend: <strong id="footer-fe-version">—</strong> | Backend: <strong id="footer-be-version">—</strong></span>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

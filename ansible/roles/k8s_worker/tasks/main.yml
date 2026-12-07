@@ -1,0 +1,17 @@
+---
+- name: Check if worker node has already joined the Kubernetes cluster
+  ansible.builtin.stat:
+    path: /etc/kubernetes/kubelet.conf
+  register: k8s_kubelet_conf
+
+- name: Join worker node to the Kubernetes cluster
+  ansible.builtin.command: >
+    {{ hostvars[groups['master'][0]]['k8s_join_command'] }}
+    --node-name={{ inventory_hostname }}
+  when: not k8s_kubelet_conf.stat.exists
+  register: worker_join_result
+
+- name: Show worker join result
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }} joined the cluster successfully."
+  when: worker_join_result is changed

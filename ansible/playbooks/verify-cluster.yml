@@ -1,0 +1,43 @@
+---
+- name: Verify 3-Node Kubernetes Cluster Configuration
+  hosts: master
+  become: true
+  tasks:
+    - name: Verify all nodes are Ready
+      ansible.builtin.command: kubectl get nodes -o wide
+      register: nodes_out
+      changed_when: false
+
+    - name: Verify Worker 1 has taint app=frontend:NoSchedule
+      ansible.builtin.shell: |
+        kubectl get node {{ frontend_node_name }} -o jsonpath='{.spec.taints[*]}'
+      register: worker1_taint
+      changed_when: false
+      failed_when: "'app' not in worker1_taint.stdout or 'frontend' not in worker1_taint.stdout or 'NoSchedule' not in worker1_taint.stdout"
+
+    - name: Verify Worker 2 has label app=backend
+      ansible.builtin.shell: |
+        kubectl get node {{ backend_node_name }} -o jsonpath='{.metadata.labels.app}'
+      register: worker2_label
+      changed_when: false
+      failed_when: worker2_label.stdout != "backend"
+
+    - name: Verify NFS exports on Master
+      ansible.builtin.command: exportfs -v
+      register: nfs_out
+      changed_when: false
+      failed_when: "'/srv/nfs/kubedata/postgres' not in nfs_out.stdout"
+
+    - name: Verify kube-system pods
+      ansible.builtin.command: kubectl -n kube-system get pods
+      register: kubesys_out
+      changed_when: false
+
+    - name: Print verification report
+      ansible.builtin.debug:
+        msg:
+          - "Nodes:"
+          - "{{ nodes_out.stdout_lines }}"
+          - "Worker 1 taint: {{ worker1_taint.stdout }}"
+          - "Worker 2 label app={{ worker2_label.stdout }}"
+          - "NFS exports verified."

@@ -1,0 +1,36 @@
+---
+# Kubernetes cluster settings
+kubernetes_version_minor: "1.31"
+pod_network_cidr: "192.168.0.0/16"
+service_cidr: "10.96.0.0/12"
+
+# Master / NFS IP automatically derived from inventory [master] group
+master_ip: "{{ hostvars[groups['master'][0]]['ansible_host'] }}"
+nfs_network_cidr: "192.168.31.0/24"
+nfs_base_dir: "/srv/nfs/kubedata"
+nfs_exports:
+  - path: "{{ nfs_base_dir }}/postgres"
+    owner: "70"
+    group: "70"
+    mode: "0770"
+  - path: "{{ nfs_base_dir }}/prometheus"
+    owner: "65534"
+    group: "65534"
+    mode: "0775"
+  - path: "{{ nfs_base_dir }}/grafana"
+    owner: "472"
+    group: "472"
+    mode: "0775"
+
+# Network plugin (Calico enforces NetworkPolicies)
+calico_manifest_url: "https://raw.githubusercontent.com/projectcalico/calico/v3.29.1/manifests/calico.yaml"
+
+# Metrics Server (required for Bonus 3: HorizontalPodAutoscaler)
+metrics_server_manifest_url: "https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.7.2/components.yaml"
+
+# Node scheduling labels & taints (Objective 4)
+frontend_node_name: "{{ groups['frontend_workers'][0] }}"
+backend_node_name: "{{ groups['backend_workers'][0] }}"
+frontend_taint: "app=frontend:NoSchedule"
+frontend_label: "app=frontend"
+backend_label: "app=backend"

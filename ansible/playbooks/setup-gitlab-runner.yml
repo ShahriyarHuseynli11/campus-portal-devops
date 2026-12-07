@@ -1,0 +1,91 @@
+---
+# Optional automated GitLab Runner installation playbook
+# Usage:
+#   ansible-playbook -i inventory/hosts.ini playbooks/setup-gitlab-runner.yml \
+#     -e "gitlab_url=https://gitlab.com gitlab_runner_token=glrt-YOUR_TOKEN"
+- name: Install and register GitLab Runner (Docker + kubectl + Trivy capable)
+  hosts: master
+  become: true
+  vars:
+    gitlab_url: "https://gitlab.com"
+    gitlab_runner_token: ""
+    gitlab_runner_description: "campus-portal-k8s-runner"
+  tasks:
+    - name: Install Docker Engine for building and scanning images
+      ansible.builtin.apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - docker-buildx-plugin
+        state: present
+        update_cache: true
+
+    - name: Enable and start Docker daemon
+      ansible.builtin.systemd:
+        name: docker
+        enabled: true
+        state: started
+
+    - name: Add official GitLab Runner apt repository
+      ansible.builtin.shell: |
+        curl -L "https://packages.gitlab.com/install/repositories/runner/gitlab-runner/script.deb.sh" | bash
+      args:
+        creates: /etc/apt/sources.list.d/runner_gitlab-runner.list
+
+    - name: Install gitlab-runner and Python test dependencies
+      ansible.builtin.apt:
+        name:
+          - gitlab-runner
+          - python3-pip
+          - python3-venv
+        state: present
+        update_cache: true
+
+    - name: Remove .bash_logout for gitlab-runner (prevents Ubuntu clear_console shell runner error)
+      ansible.builtin.file:
+        path: /home/gitlab-runner/.bash_logout
+        state: absent
+
+    - name: Add gitlab-runner user to docker group
+      ansible.builtin.user:
+        name: gitlab-runner
+        groups: docker
+        append: true
+
+    - name: Install Trivy CLI for local/shell security scans
+      ansible.builtin.shell: |
+        curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin
+      args:
+        creates: /usr/local/bin/trivy
+
+    - name: Provide kubeconfig to gitlab-runner user for direct cluster deployment
+      ansible.builtin.file:
+        path: /home/gitlab-runner/.kube
+        state: directory
+        owner: gitlab-runner
+        group: gitlab-runner
+        mode: "0700"
+
+    - name: Copy Kubernetes admin.conf for gitlab-runner
+      ansible.builtin.copy:
+        src: /etc/kubernetes/admin.conf
+        dest: /home/gitlab-runner/.kube/config
+        remote_src: true
+        owner: gitlab-runner
+        group: gitlab-runner
+        mode: "0600"
+
+    - name: Register GitLab Runner (shell executor on master with Docker/Trivy/kubectl)
+      ansible.builtin.command: >
+        gitlab-runner register --non-interactive
+        --url "{{ gitlab_url }}"
+        --token "{{ gitlab_runner_token }}"
+        --executor "shell"
+        --description "{{ gitlab_runner_description }}"
+      when: gitlab_runner_token | length > 0
+
+    - name: Ensure gitlab-runner service is running
+      ansible.builtin.systemd:
+        name: gitlab-runner
+        enabled: true
+        state: restarted

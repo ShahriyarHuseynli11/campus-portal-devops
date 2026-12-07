@@ -1,0 +1,106 @@
+---
+- name: Check if Kubernetes control plane is already initialized
+  ansible.builtin.stat:
+    path: /etc/kubernetes/admin.conf
+  register: k8s_admin_conf
+
+- name: Pull Kubernetes control-plane images before kubeadm init
+  ansible.builtin.command: kubeadm config images pull
+  when: not k8s_admin_conf.stat.exists
+
+- name: Initialize Kubernetes control plane with kubeadm
+  ansible.builtin.command: >
+    kubeadm init
+    --apiserver-advertise-address={{ master_ip }}
+    --pod-network-cidr={{ pod_network_cidr }}
+    --service-cidr={{ service_cidr }}
+    --node-name={{ inventory_hostname }}
+  when: not k8s_admin_conf.stat.exists
+  register: kubeadm_init_output
+
+- name: Create /root/.kube directory
+  ansible.builtin.file:
+    path: /root/.kube
+    state: directory
+    mode: "0700"
+
+- name: Copy admin.conf to /root/.kube/config
+  ansible.builtin.copy:
+    src: /etc/kubernetes/admin.conf
+    dest: /root/.kube/config
+    remote_src: true
+    mode: "0600"
+
+- name: Configure kubectl for ansible_user ({{ ansible_user }})
+  when: ansible_user != 'root'
+  block:
+    - name: Create ~/.kube directory for {{ ansible_user }}
+      ansible.builtin.file:
+        path: "/home/{{ ansible_user }}/.kube"
+        state: directory
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0700"
+
+    - name: Copy admin.conf to /home/{{ ansible_user }}/.kube/config
+      ansible.builtin.copy:
+        src: /etc/kubernetes/admin.conf
+        dest: "/home/{{ ansible_user }}/.kube/config"
+        remote_src: true
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0600"
+
+- name: Wait for Kubernetes API server to become healthy
+  ansible.builtin.command: kubectl get --raw='/readyz'
+  register: apiserver_ready
+  until: apiserver_ready.rc == 0
+  retries: 20
+  delay: 5
+  changed_when: false
+
+- name: Download Calico CNI manifest
+  ansible.builtin.get_url:
+    url: "{{ calico_manifest_url }}"
+    dest: /tmp/calico.yaml
+    mode: "0644"
+
+- name: Configure Calico IP autodetection to use cluster interface reaching master
+  ansible.builtin.replace:
+    path: /tmp/calico.yaml
+    regexp: '(- name: CLUSTER_TYPE\s+value: "k8s,bgp")'
+    replace: |
+      \1
+                  - name: IP_AUTODETECTION_METHOD
+                    value: "can-reach={{ master_ip }}"
+  ignore_errors: true
+
+- name: Apply Calico CNI manifest (enables Pod networking + NetworkPolicy enforcement)
+  ansible.builtin.command: kubectl apply -f /tmp/calico.yaml
+  register: calico_apply
+  changed_when: "'created' in calico_apply.stdout or 'configured' in calico_apply.stdout"
+
+- name: Install Kubernetes Metrics Server (required for HPA autoscaling)
+  ansible.builtin.command: "kubectl apply -f {{ metrics_server_manifest_url }}"
+  register: metrics_apply
+  changed_when: "'created' in metrics_apply.stdout or 'configured' in metrics_apply.stdout"
+
+- name: Patch Metrics Server for kubeadm self-signed kubelet certificates and control-plane scheduling
+  ansible.builtin.shell: |
+    if ! kubectl -n kube-system get deployment metrics-server -o yaml | grep -q "kubelet-insecure-tls"; then
+      kubectl -n kube-system patch deployment metrics-server --type='json' -p='[
+        {"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "--kubelet-insecure-tls"},
+        {"op": "add", "path": "/spec/template/spec/tolerations", "value": [{"key": "node-role.kubernetes.io/control-plane", "operator": "Exists", "effect": "NoSchedule"}]}
+      ]'
+    fi
+  register: metrics_patch
+  changed_when: "'patched' in metrics_patch.stdout"
+
+- name: Generate fresh kubeadm join command for worker nodes
+  ansible.builtin.command: kubeadm token create --print-join-command
+  register: kubeadm_join_cmd
+  changed_when: false
+
+- name: Store join command in host facts for workers
+  ansible.builtin.set_fact:
+    k8s_join_command: "{{ kubeadm_join_cmd.stdout | trim }}"

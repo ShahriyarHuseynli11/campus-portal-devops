@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backend-config
+  namespace: backend
+data:
+  APP_ENV: "production"
+  LOG_LEVEL: "INFO"
+  APP_VERSION: "v1.0.0"
+  RELEASE_BANNER: "Fall Semester Registration Open — Kubernetes Go-Live (v1.0.0)"

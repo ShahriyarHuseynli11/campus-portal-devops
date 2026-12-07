@@ -1,0 +1,37 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: database
+  labels:
+    tier: database
+    app.kubernetes.io/part-of: campus-portal
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: database-quota
+  namespace: database
+spec:
+  hard:
+    pods: "4"
+    requests.cpu: "500m"
+    requests.memory: "512Mi"
+    limits.cpu: "1000m"
+    limits.memory: "1Gi"
+    persistentvolumeclaims: "2"
+    services: "4"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: database-limits
+  namespace: database
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: "200m"
+        memory: "256Mi"
+      default:
+        cpu: "500m"
+        memory: "512Mi"

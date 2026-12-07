@@ -1,0 +1,358 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-alerting
+  namespace: monitoring
+data:
+  alerts.yaml: |
+    apiVersion: 1
+    groups:
+      - orgId: 1
+        name: campus-portal-alerts
+        folder: Campus Portal
+        interval: 30s
+        rules:
+          # Bonus 2a: High CPU on Backend Pods (triggers during load test / HPA demo)
+          - uid: campus-high-backend-cpu
+            title: High Backend Pod CPU Usage (> 70% of limit)
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: prometheus
+                model:
+                  datasource:
+                    type: prometheus
+                    uid: prometheus
+                  expr: 'sum by (pod) (rate(container_cpu_usage_seconds_total{namespace="backend",container="backend"}[2m])) / 0.4 * 100'
+                  intervalMs: 15000
+                  maxDataPoints: 43200
+                  range: true
+                  refId: A
+              - refId: B
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: __expr__
+                model:
+                  datasource:
+                    type: __expr__
+                    uid: __expr__
+                  expression: A
+                  reducer: last
+                  refId: B
+                  type: reduce
+                  settings:
+                    mode: dropNN
+              - refId: C
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: __expr__
+                model:
+                  datasource:
+                    type: __expr__
+                    uid: __expr__
+                  expression: B
+                  refId: C
+                  type: threshold
+                  conditions:
+                    - evaluator:
+                        params:
+                          - 70
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                          - C
+                      reducer:
+                        type: last
+                      type: query
+            noDataState: OK
+            execErrState: Error
+            for: 30s
+            annotations:
+              summary: "Backend pod CPU usage exceeded 70% of container limit"
+              description: "A Campus Portal backend pod is under heavy CPU load. Check HPA autoscaling status."
+            labels:
+              severity: warning
+              service: campus-portal-backend
+
+          # Bonus 2b: High Node CPU across any of the 3 VMs
+          - uid: campus-high-node-cpu
+            title: High Cluster Node CPU Usage (> 80%)
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: prometheus
+                model:
+                  datasource:
+                    type: prometheus
+                    uid: prometheus
+                  expr: '100 - (avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[2m])) * 100)'
+                  intervalMs: 15000
+                  maxDataPoints: 43200
+                  range: true
+                  refId: A
+              - refId: B
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: __expr__
+                model:
+                  datasource:
+                    type: __expr__
+                    uid: __expr__
+                  expression: A
+                  reducer: last
+                  refId: B
+                  type: reduce
+                  settings:
+                    mode: dropNN
+              - refId: C
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: __expr__
+                model:
+                  datasource:
+                    type: __expr__
+                    uid: __expr__
+                  expression: B
+                  refId: C
+                  type: threshold
+                  conditions:
+                    - evaluator:
+                        params:
+                          - 80
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                          - C
+                      reducer:
+                        type: last
+                      type: query
+            noDataState: OK
+            execErrState: Error
+            for: 1m
+            annotations:
+              summary: "Kubernetes node CPU utilization exceeded 80%"
+              description: "One or more cluster VMs is experiencing sustained high CPU usage."
+            labels:
+              severity: critical
+              service: kubernetes-cluster
+
+          # Bonus 2c: Crashing Pod (CrashLoopBackOff or repeated restarts)
+          - uid: campus-crashing-pod
+            title: Crashing Pod Detected (CrashLoopBackOff / Restarts)
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: prometheus
+                model:
+                  datasource:
+                    type: prometheus
+                    uid: prometheus
+                  expr: 'max by (namespace, pod) (kube_pod_container_status_waiting_reason{namespace=~"frontend|backend|database",reason="CrashLoopBackOff"}) or (sum by (namespace, pod) (increase(kube_pod_container_status_restarts_total{namespace=~"frontend|backend|database"}[5m])) >= 2)'
+                  intervalMs: 15000
+                  maxDataPoints: 43200
+                  range: true
+                  refId: A
+              - refId: B
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: __expr__
+                model:
+                  datasource:
+                    type: __expr__
+                    uid: __expr__
+                  expression: A
+                  reducer: last
+                  refId: B
+                  type: reduce
+                  settings:
+                    mode: dropNN
+              - refId: C
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: __expr__
+                model:
+                  datasource:
+                    type: __expr__
+                    uid: __expr__
+                  expression: B
+                  refId: C
+                  type: threshold
+                  conditions:
+                    - evaluator:
+                        params:
+                          - 0
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                          - C
+                      reducer:
+                        type: last
+                      type: query
+            noDataState: OK
+            execErrState: Error
+            for: 30s
+            annotations:
+              summary: "Campus Portal pod is crashing or restarting repeatedly"
+              description: "Check kubectl describe pod and kubectl logs in frontend/backend/database namespaces."
+            labels:
+              severity: critical
+              service: campus-portal
+
+          # Cluster Node Down (triggers live during Worker 2 maintenance simulation)
+          - uid: campus-node-not-ready
+            title: Kubernetes Cluster Node NotReady
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: prometheus
+                model:
+                  datasource:
+                    type: prometheus
+                    uid: prometheus
+                  expr: 'kube_node_status_condition{condition="Ready",status="true"}'
+                  intervalMs: 15000
+                  maxDataPoints: 43200
+                  range: true
+                  refId: A
+              - refId: B
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: __expr__
+                model:
+                  datasource:
+                    type: __expr__
+                    uid: __expr__
+                  expression: A
+                  reducer: last
+                  refId: B
+                  type: reduce
+                  settings:
+                    mode: dropNN
+              - refId: C
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: __expr__
+                model:
+                  datasource:
+                    type: __expr__
+                    uid: __expr__
+                  expression: B
+                  refId: C
+                  type: threshold
+                  conditions:
+                    - evaluator:
+                        params:
+                          - 1
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                          - C
+                      reducer:
+                        type: last
+                      type: query
+            noDataState: OK
+            execErrState: Error
+            for: 30s
+            annotations:
+              summary: "A Kubernetes node transitioned to NotReady"
+              description: "Inspect node connectivity or scheduled maintenance status."
+            labels:
+              severity: critical
+              service: kubernetes-cluster
+
+          # Database Unreachable Alert
+          - uid: campus-database-down
+            title: Campus Portal PostgreSQL Database Unreachable
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: prometheus
+                model:
+                  datasource:
+                    type: prometheus
+                    uid: prometheus
+                  expr: 'max(campus_portal_db_up)'
+                  intervalMs: 15000
+                  maxDataPoints: 43200
+                  range: true
+                  refId: A
+              - refId: B
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: __expr__
+                model:
+                  datasource:
+                    type: __expr__
+                    uid: __expr__
+                  expression: A
+                  reducer: last
+                  refId: B
+                  type: reduce
+                  settings:
+                    mode: dropNN
+              - refId: C
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: __expr__
+                model:
+                  datasource:
+                    type: __expr__
+                    uid: __expr__
+                  expression: B
+                  refId: C
+                  type: threshold
+                  conditions:
+                    - evaluator:
+                        params:
+                          - 1
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                          - C
+                      reducer:
+                        type: last
+                      type: query
+            noDataState: Alerting
+            execErrState: Error
+            for: 30s
+            annotations:
+              summary: "PostgreSQL database is unreachable from the backend API"
+              description: "Verify postgres-0 StatefulSet pod and NFS volume mount on Worker 2."
+            labels:
+              severity: critical
+              service: campus-portal-database

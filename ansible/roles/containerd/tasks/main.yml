@@ -1,0 +1,48 @@
+---
+- name: Create keyrings directory
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+
+- name: Download Docker official GPG key for containerd.io
+  ansible.builtin.shell: |
+    curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor --yes -o /etc/apt/keyrings/docker.gpg
+    chmod a+r /etc/apt/keyrings/docker.gpg
+  args:
+    creates: /etc/apt/keyrings/docker.gpg
+
+- name: Add Docker apt repository
+  ansible.builtin.apt_repository:
+    repo: "deb [arch={{ 'amd64' if ansible_architecture == 'x86_64' else 'arm64' }} signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable"
+    filename: docker
+    state: present
+
+- name: Install containerd.io
+  ansible.builtin.apt:
+    name: containerd.io
+    state: present
+    update_cache: true
+
+- name: Ensure /etc/containerd directory exists
+  ansible.builtin.file:
+    path: /etc/containerd
+    state: directory
+    mode: "0755"
+
+- name: Check if containerd config still has CRI disabled or lacks SystemdCgroup
+  ansible.builtin.shell: |
+    if grep -q 'disabled_plugins = \["cri"\]' /etc/containerd/config.toml 2>/dev/null || ! grep -q 'SystemdCgroup = true' /etc/containerd/config.toml 2>/dev/null; then
+      containerd config default > /etc/containerd/config.toml
+      sed -i 's/SystemdCgroup = false/SystemdCgroup = true/g' /etc/containerd/config.toml
+      echo "UPDATED"
+    fi
+  register: containerd_cfg
+  changed_when: "'UPDATED' in containerd_cfg.stdout"
+
+- name: Enable and start containerd service
+  ansible.builtin.systemd:
+    name: containerd
+    state: "{{ 'restarted' if containerd_cfg.changed else 'started' }}"
+    enabled: true
+    daemon_reload: true

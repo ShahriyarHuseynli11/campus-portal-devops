@@ -1,0 +1,32 @@
+---
+- name: 1. Prepare all cluster nodes (OS, containerd, Kubernetes packages)
+  hosts: k8s_cluster
+  become: true
+  roles:
+    - common
+    - containerd
+    - kubernetes
+
+- name: 2. Configure NFS server on Kubernetes Master (VM 1)
+  hosts: master
+  become: true
+  roles:
+    - nfs_server
+
+- name: 3. Bootstrap Kubernetes control plane, Calico CNI and metrics-server (VM 1)
+  hosts: master
+  become: true
+  roles:
+    - k8s_master
+
+- name: 4. Join Worker 1 and Worker 2 to the Kubernetes cluster
+  hosts: workers
+  become: true
+  roles:
+    - k8s_worker
+
+- name: 5. Apply node taints, labels and verify 3-node cluster readiness
+  hosts: master
+  become: true
+  roles:
+    - k8s_configure_nodes

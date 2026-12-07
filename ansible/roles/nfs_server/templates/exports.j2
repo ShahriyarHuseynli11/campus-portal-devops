@@ -1,0 +1,4 @@
+# Managed by Ansible — NFS persistent storage for Kubernetes cluster
+{% for item in nfs_exports %}
+{{ item.path }} *(rw,sync,no_subtree_check,no_root_squash)
+{% endfor %}

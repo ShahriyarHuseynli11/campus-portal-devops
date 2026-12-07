@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.db
+.venv/
+venv/
+.env
+*.retry
+ansible/inventory/hosts.local.ini
+*.pem
+*.key
+kubeconfig
+.DS_Store
+Thumbs.db
+trivy-report-*.json
